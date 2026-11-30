@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file, per [the Ke
 
 ## [Unreleased] - TBD
 
+## [2.3.0] - 2026-11-30
+### Added
+- Support for the `pull_request_target` event, so that the action can label and comment on pull requests from forks ([#141](https://github.com/10up/action-repo-automator/pull/141)).
+
+###  Changed
+- The comment added to a PR that fails validation now lists the checks that failed, is updated when that list changes and is removed once the PR passes ([#141](https://github.com/10up/action-repo-automator/pull/141)).
+- `validate-pr-template-sections` now compares each section with the repository's PR template, so an entry written as a blockquote counts as content and a section left as the template has it does not ([#141](https://github.com/10up/action-repo-automator/pull/141)).
+- `validate-pr-template-sections` now ignores blocks that other tools add to the PR description between `<!-- name:start -->` and `<!-- name:end -->` comments ([#141](https://github.com/10up/action-repo-automator/pull/141)).
+
+### Fixed
+- Duplicate comments on PRs and issues that have more than 30 comments ([#141](https://github.com/10up/action-repo-automator/pull/141)).
+
+### Developer
+- Added a test suite, run with `npm test` ([#141](https://github.com/10up/action-repo-automator/pull/141)).
+- Bump `brace-expansion` from 1.1.12 to 1.1.21 ([#140](https://github.com/10up/action-repo-automator/pull/140)).
+- Bump `flatted` from 3.3.1 to 3.4.2 ([#135](https://github.com/10up/action-repo-automator/pull/135)).
+- Bump `js-yaml` from 4.1.1 to 4.3.2 ([#139](https://github.com/10up/action-repo-automator/pull/139), [#140](https://github.com/10up/action-repo-automator/pull/140)).
+
 ## [2.2.0] - 2026-06-30
 ### Added
 - New `validate-pr-template-sections` input for configurable PR template section validation (props [@jeffpaul](https://github.com/jeffpaul), [@iamdharmesh](https://github.com/iamdharmesh) via [#136](https://github.com/10up/action-repo-automator/pull/136)).
@@ -96,6 +114,7 @@ All notable changes to this project will be documented in this file, per [the Ke
 - Initial project release 🎉
 
 [Unreleased]: https://github.com/10up/action-repo-automator/compare/trunk...develop
+[2.3.0]: https://github.com/10up/action-repo-automator/compare/2.2.0..2.3.0
 [2.2.0]: https://github.com/10up/action-repo-automator/compare/2.1.3..2.2.0
 [2.1.3]: https://github.com/10up/action-repo-automator/compare/2.1.2..2.1.3
 [2.1.2]: https://github.com/10up/action-repo-automator/compare/2.1.1..2.1.2
