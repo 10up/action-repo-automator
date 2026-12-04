@@ -74,6 +74,10 @@ inputs:
     description: "Whether to validate the props given in pull request"
     required: false
     default: true
+  since-placeholder:
+    description: "Version placeholder that `@since` tags added in a PR must use instead of a version number, such as 'x.x.x' or 'n.e.x.t'. Pass 'false' to disable this validation."
+    required: false
+    default: "x.x.x"
   max-retries:
     description: "Maximum number of retries to check PR mergeable status"
     required: false

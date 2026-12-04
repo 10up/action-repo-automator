@@ -7,7 +7,12 @@ const { beforeEach, describe, it } = require("node:test");
 
 import GitHub from "../src/github";
 import PRValidation, { VALIDATION_COMMENT_MARKER } from "../src/pr-validation";
-const { getSectionContent, isPullRequestEvent } = require("../src/utils");
+const {
+  getInputs,
+  getSectionContent,
+  getSinceVersionTags,
+  isPullRequestEvent,
+} = require("../src/utils");
 
 // The bundled test file runs from the repository root (see the "test" npm script).
 const template = fs.readFileSync(
@@ -137,6 +142,76 @@ describe("getSectionContent", () => {
   });
 });
 
+describe("getSinceVersionTags", () => {
+  const patch = [
+    "@@ -10,6 +10,9 @@ class Plugin {",
+    " /**",
+    "- * @since 1.3.0",
+    "+ * @since 1.4.0",
+    "+ *",
+    "+ * @since x.x.x Added the $context argument.",
+    "  */",
+    " function render() {}",
+    "@@ -40,2 +43,3 @@ class Plugin {",
+    "  * @since 1.0.0",
+    "+ * @since v2.0, see https://example.com.",
+    "  */",
+    "\\ No newline at end of file",
+  ].join("\n");
+
+  it("flags version numbers on added lines only, with their line in the new file", () => {
+    assert.deepEqual(getSinceVersionTags([{ filename: "src/a.php", patch }], "x.x.x"), [
+      { filename: "src/a.php", line: 11, version: "1.4.0" },
+      { filename: "src/a.php", line: 44, version: "v2.0" },
+    ]);
+  });
+
+  it("flags the default placeholder when the project uses another one", () => {
+    const files = [
+      {
+        filename: "a.js",
+        patch: "@@ -0,0 +1,3 @@\n+ * @since x.x.x\n+ * @since n.e.x.t\n+ * @since 6.9.0-beta.1",
+      },
+    ];
+    assert.deepEqual(getSinceVersionTags(files, "n.e.x.t"), [
+      { filename: "a.js", line: 3, version: "6.9.0-beta.1" },
+    ]);
+  });
+
+  it("does not flag text that is not a version number", () => {
+    const files = [
+      {
+        filename: "a.js",
+        patch: "@@ -0,0 +1,3 @@\n+ * @since TBD\n+ * @since 1.x\n+ * @since",
+      },
+    ];
+    assert.deepEqual(getSinceVersionTags(files, "x.x.x"), []);
+  });
+
+  it("skips files without a patch, such as binary files", () => {
+    assert.deepEqual(
+      getSinceVersionTags([{ filename: "logo.png" }, { filename: "b.js", patch: "" }], "x.x.x"),
+      []
+    );
+  });
+
+  it("handles Windows line endings in the patch", () => {
+    const files = [{ filename: "a.php", patch: patch.replace(/\n/g, "\r\n") }];
+    assert.equal(getSinceVersionTags(files, "x.x.x").length, 2);
+  });
+});
+
+describe("since-placeholder input", () => {
+  it("defaults to x.x.x, can be changed and can be turned off", () => {
+    setInputs({});
+    assert.equal(getInputs().sincePlaceholder, "x.x.x");
+    setInputs({ "since-placeholder": "n.e.x.t" });
+    assert.equal(getInputs().sincePlaceholder, "n.e.x.t");
+    setInputs({ "since-placeholder": "false" });
+    assert.equal(getInputs().sincePlaceholder, false);
+  });
+});
+
 describe("isPullRequestEvent", () => {
   it("accepts pull_request and pull_request_target", () => {
     assert.equal(isPullRequestEvent("pull_request"), true);
@@ -154,6 +229,7 @@ describe("PRValidation", () => {
 
   let calls;
   let validation;
+  let files;
 
   function pullRequest(body, overrides = {}) {
     return {
@@ -181,6 +257,7 @@ describe("PRValidation", () => {
     });
 
     calls = [];
+    files = [];
     const record =
       (name, result) =>
       async (...args) => {
@@ -196,6 +273,7 @@ describe("PRValidation", () => {
       getPullRequestTemplate: record("getPullRequestTemplate", template),
       upsertComment: record("upsertComment"),
       removeComments: record("removeComments"),
+      getPullRequestFiles: record("getPullRequestFiles", () => files),
     };
   });
 
@@ -295,6 +373,105 @@ describe("PRValidation", () => {
       comment,
       /\n- Please add some description about the changes made in PR\n/
     );
+  });
+});
+
+describe("PRValidation @since check", () => {
+  let calls;
+  let validation;
+  let files;
+
+  const passingPR = {
+    number: 12,
+    body: "Description of the change",
+    labels: [],
+    requested_reviewers: [],
+    user: { login: "octocat", type: "User" },
+    base: { ref: "develop" },
+  };
+
+  beforeEach(() => {
+    process.exitCode = undefined;
+    setInputs({
+      "comment-template": "{author} thanks!",
+      "validate-description": "false",
+      "validate-changelog": "false",
+      "validate-credits": "false",
+    });
+
+    calls = [];
+    files = [];
+    const record =
+      (name, result) =>
+      async (...args) => {
+        calls.push([name, ...args]);
+        return typeof result === "function" ? result(...args) : result;
+      };
+
+    validation = new PRValidation("octo-org", "octo-repo");
+    validation.gh = {
+      addLabel: record("addLabel"),
+      removeLabel: record("removeLabel"),
+      requestPRReview: record("requestPRReview"),
+      upsertComment: record("upsertComment"),
+      removeComments: record("removeComments"),
+      getPullRequestFiles: record("getPullRequestFiles", () => files),
+    };
+  });
+
+  const callsTo = (name) => calls.filter(([call]) => call === name);
+
+  it("fails the PR and lists each @since version it adds", async () => {
+    files = [
+      { filename: "plugin.php", patch: "@@ -1,1 +1,2 @@\n /**\n+ * @since 1.4.0" },
+    ];
+
+    await validation.run(passingPR);
+    assert.equal(process.exitCode, 1);
+    process.exitCode = undefined;
+
+    assert.deepEqual(callsTo("getPullRequestFiles"), [["getPullRequestFiles", 12]]);
+    const [[, , comment]] = callsTo("upsertComment");
+    assert.match(
+      comment,
+      /\n- Please use `@since x\.x\.x` instead of `@since 1\.4\.0` in `plugin\.php` \(line 2\), so the version can be set at release time\n/
+    );
+  });
+
+  it("uses the configured placeholder and summarises long lists", async () => {
+    process.env["INPUT_SINCE-PLACEHOLDER"] = "n.e.x.t";
+    const added = Array.from({ length: 12 }, (_, i) => `+ * @since 1.${i}.0`);
+    files = [
+      { filename: "a.php", patch: `@@ -0,0 +1,12 @@\n${added.join("\n")}` },
+    ];
+
+    await validation.run(passingPR);
+    process.exitCode = undefined;
+
+    const [[, , comment]] = callsTo("upsertComment");
+    const bullets = comment.split("\n").filter((l) => l.startsWith("- "));
+    assert.equal(bullets.length, 11);
+    assert.match(bullets[0], /`@since n\.e\.x\.t` instead of `@since 1\.0\.0`/);
+    assert.match(bullets[10], /the 2 other `@since` versions/);
+  });
+
+  it("passes when added @since tags use the placeholder", async () => {
+    files = [{ filename: "a.php", patch: "@@ -0,0 +1 @@\n+ * @since x.x.x" }];
+
+    await validation.run(passingPR);
+
+    assert.equal(process.exitCode, undefined);
+    assert.equal(callsTo("upsertComment").length, 0);
+    assert.deepEqual(callsTo("addLabel"), [["addLabel", 12, "needs:code-review"]]);
+  });
+
+  it("does not read the PR files when the check is turned off", async () => {
+    process.env["INPUT_SINCE-PLACEHOLDER"] = "false";
+    process.env["INPUT_VALIDATE-DESCRIPTION"] = "true";
+
+    await validation.run({ ...passingPR, body: "## Description of the Change\nAdds X." });
+
+    assert.equal(callsTo("getPullRequestFiles").length, 0);
   });
 });
 

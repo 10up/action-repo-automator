@@ -43,6 +43,12 @@ export function getInputs(pullRequest = {}) {
     .map((s) => s.replace(/^#+\s*/, "").trim())
     .filter(Boolean);
 
+  // `@since` placeholder validation. Pass "false" to disable it.
+  const sincePlaceholder =
+    core.getInput("since-placeholder") === "false"
+      ? false
+      : core.getInput("since-placeholder").trim() || "x.x.x";
+
   // Welcome message inputs
   const issueWelcomeMessage =
     core.getInput("issue-welcome-message") === "false"
@@ -140,6 +146,9 @@ export function getInputs(pullRequest = {}) {
   );
   core.debug(`Ignore Users: ${ignoreUsers} (${typeof ignoreUsers})`);
   core.debug(
+    `Since Placeholder: ${sincePlaceholder} (${typeof sincePlaceholder})`
+  );
+  core.debug(
     `Validate PR Template Sections: ${validatePRTemplateSections} (${typeof validatePRTemplateSections})`
   );
 
@@ -164,6 +173,7 @@ export function getInputs(pullRequest = {}) {
     prReviewers,
     syncPRBranch,
     prWelcomeMessage,
+    sincePlaceholder,
     waitMS,
   };
 }
@@ -290,6 +300,54 @@ export function getSectionContent(payload, headingName, template = "") {
   }
 
   return lines.filter((line) => !/^>(\s|$)/.test(line)).join("\n");
+}
+
+/**
+ * Find `@since` tags with a version number on the lines a pull request adds.
+ *
+ * Only lines added by the pull request are checked, so `@since` tags that are
+ * already in the codebase are left alone. A tag is flagged when the text after
+ * `@since` looks like a version number (such as `1.4.0`, `v2.0` or `3.0.0-beta.1`)
+ * and is not the placeholder itself.
+ *
+ * @param {object[]} files       Files of the pull request, as returned by the "list pull request files" endpoint
+ * @param {string}   placeholder Version placeholder the project uses, such as `x.x.x`
+ * @returns {object[]} One `{ filename, line, version }` entry per tag found
+ */
+export function getSinceVersionTags(files, placeholder) {
+  const found = [];
+  const versionPattern = /^v?\d+(?:\.\d+)*(?:[-+][0-9a-z.-]+)?$/i;
+
+  for (const { filename, patch } of files || []) {
+    if (!patch) {
+      // Binary files and very large diffs come without a patch.
+      continue;
+    }
+
+    let line = 0;
+    for (const patchLine of patch.split(/\r?\n/)) {
+      const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(patchLine);
+      if (hunk) {
+        line = Number(hunk[1]);
+        continue;
+      }
+      if (patchLine.startsWith("-") || patchLine.startsWith("\\")) {
+        // Removed lines and "\ No newline at end of file" are not in the new file.
+        continue;
+      }
+      if (patchLine.startsWith("+")) {
+        for (const [, token] of patchLine.matchAll(/@since\s+(\S+)/g)) {
+          const version = token.replace(/[.,;:)]+$/, "");
+          if (version !== placeholder && versionPattern.test(version)) {
+            found.push({ filename, line, version });
+          }
+        }
+      }
+      line++;
+    }
+  }
+
+  return found;
 }
 
 /**
