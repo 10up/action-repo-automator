@@ -585,6 +585,26 @@ export default class GitHub {
   }
 
   /**
+   * Get the files a pull request changes, with the patch of each file.
+   *
+   * @param {number} prNumber Pull request number
+   * @returns {object[]} files, or an empty array if they could not be read
+   */
+  async getPullRequestFiles(prNumber) {
+    try {
+      return await this.octokit.paginate(this.octokit.pulls.listFiles, {
+        owner: this.owner,
+        repo: this.repo,
+        pull_number: prNumber,
+        per_page: 100,
+      });
+    } catch (error) {
+      core.warning(`Could not read the files of PR #${prNumber}: ${error}`);
+      return [];
+    }
+  }
+
+  /**
    * Get all OPEN pull requests of repo.
    *
    * @returns {array} array of pull requests

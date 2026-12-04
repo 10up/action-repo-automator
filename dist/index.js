@@ -58573,6 +58573,7 @@ __nccwpck_require__.r(__webpack_exports__);
 /* harmony export */   getDescription: () => (/* binding */ getDescription),
 /* harmony export */   getInputs: () => (/* binding */ getInputs),
 /* harmony export */   getSectionContent: () => (/* binding */ getSectionContent),
+/* harmony export */   getSinceVersionTags: () => (/* binding */ getSinceVersionTags),
 /* harmony export */   isPullRequestEvent: () => (/* binding */ isPullRequestEvent),
 /* harmony export */   versionCompare: () => (/* binding */ versionCompare),
 /* harmony export */   wait: () => (/* binding */ wait)
@@ -58621,6 +58622,14 @@ function getInputs(pullRequest = {}) {
   const validatePRTemplateSections = rawTemplateSections
     .map((s) => s.replace(/^#+\s*/, "").trim())
     .filter(Boolean);
+
+  // `@since` placeholder validation. Off by default; "true" uses the "x.x.x" placeholder.
+  const rawSincePlaceholder = core.getInput("since-placeholder").trim();
+  const sincePlaceholder = ["", "false"].includes(rawSincePlaceholder)
+    ? false
+    : rawSincePlaceholder === "true"
+      ? "x.x.x"
+      : rawSincePlaceholder;
 
   // Welcome message inputs
   const issueWelcomeMessage =
@@ -58719,6 +58728,9 @@ function getInputs(pullRequest = {}) {
   );
   core.debug(`Ignore Users: ${ignoreUsers} (${typeof ignoreUsers})`);
   core.debug(
+    `Since Placeholder: ${sincePlaceholder} (${typeof sincePlaceholder})`
+  );
+  core.debug(
     `Validate PR Template Sections: ${validatePRTemplateSections} (${typeof validatePRTemplateSections})`
   );
 
@@ -58743,6 +58755,7 @@ function getInputs(pullRequest = {}) {
     prReviewers,
     syncPRBranch,
     prWelcomeMessage,
+    sincePlaceholder,
     waitMS,
   };
 }
@@ -58869,6 +58882,54 @@ function getSectionContent(payload, headingName, template = "") {
   }
 
   return lines.filter((line) => !/^>(\s|$)/.test(line)).join("\n");
+}
+
+/**
+ * Find `@since` tags with a version number on the lines a pull request adds.
+ *
+ * Only lines added by the pull request are checked, so `@since` tags that are
+ * already in the codebase are left alone. A tag is flagged when the text after
+ * `@since` looks like a version number (such as `1.4.0`, `v2.0` or `3.0.0-beta.1`)
+ * and is not the placeholder itself.
+ *
+ * @param {object[]} files       Files of the pull request, as returned by the "list pull request files" endpoint
+ * @param {string}   placeholder Version placeholder the project uses, such as `x.x.x`
+ * @returns {object[]} One `{ filename, line, version }` entry per tag found
+ */
+function getSinceVersionTags(files, placeholder) {
+  const found = [];
+  const versionPattern = /^v?\d+(?:\.\d+)*(?:[-+][0-9a-z.-]+)?$/i;
+
+  for (const { filename, patch } of files || []) {
+    if (!patch) {
+      // Binary files and very large diffs come without a patch.
+      continue;
+    }
+
+    let line = 0;
+    for (const patchLine of patch.split(/\r?\n/)) {
+      const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(patchLine);
+      if (hunk) {
+        line = Number(hunk[1]);
+        continue;
+      }
+      if (patchLine.startsWith("-") || patchLine.startsWith("\\")) {
+        // Removed lines and "\ No newline at end of file" are not in the new file.
+        continue;
+      }
+      if (patchLine.startsWith("+")) {
+        for (const [, token] of patchLine.matchAll(/@since\s+(\S+)/g)) {
+          const version = token.replace(/[.,;:)]+$/, "");
+          if (version !== placeholder && versionPattern.test(version)) {
+            found.push({ filename, line, version });
+          }
+        }
+      }
+      line++;
+    }
+  }
+
+  return found;
 }
 
 /**
@@ -63840,6 +63901,26 @@ class GitHub {
   }
 
   /**
+   * Get the files a pull request changes, with the patch of each file.
+   *
+   * @param {number} prNumber Pull request number
+   * @returns {object[]} files, or an empty array if they could not be read
+   */
+  async getPullRequestFiles(prNumber) {
+    try {
+      return await this.octokit.paginate(this.octokit.pulls.listFiles, {
+        owner: this.owner,
+        repo: this.repo,
+        pull_number: prNumber,
+        per_page: 100,
+      });
+    } catch (error) {
+      core.warning(`Could not read the files of PR #${prNumber}: ${error}`);
+      return [];
+    }
+  }
+
+  /**
    * Get all OPEN pull requests of repo.
    *
    * @returns {array} array of pull requests
@@ -64336,10 +64417,14 @@ const {
   getDescription,
   getInputs: pr_validation_getInputs,
   getSectionContent,
+  getSinceVersionTags,
 } = __nccwpck_require__(5804);
 
 // Hidden marker to recognise the validation comment on later runs.
 const VALIDATION_COMMENT_MARKER = "<!-- repo-automator:pr-validation -->";
+
+// Most `@since` errors to list one by one in the validation comment.
+const MAX_SINCE_ERRORS = 10;
 
 class PRValidation {
   constructor(owner, repo) {
@@ -64368,13 +64453,15 @@ class PRValidation {
       validateCredits,
       validateDescription,
       validatePRTemplateSections,
+      sincePlaceholder,
     } = pr_validation_getInputs();
 
     if (
       !validateChangelog &&
       !validateCredits &&
       !validateDescription &&
-      !validatePRTemplateSections.length
+      !validatePRTemplateSections.length &&
+      !sincePlaceholder
     ) {
       pr_validation_core.info("PR validation is disabled");
       return;
@@ -64425,6 +64512,28 @@ class PRValidation {
           failed = true;
           errors.push(
             `Please fill out the **${heading}** section of the PR template`
+          );
+        }
+      }
+    }
+
+    if (sincePlaceholder) {
+      pr_validation_core.info("Running @since placeholder validation");
+      const files = await this.gh.getPullRequestFiles(issueNumber);
+      const tags = getSinceVersionTags(files, sincePlaceholder);
+      pr_validation_core.debug(`@since tags with a version: ${JSON.stringify(tags)}`);
+      if (tags.length) {
+        failed = true;
+        // Keep the comment short on PRs that add many tags.
+        const shown = tags.slice(0, MAX_SINCE_ERRORS);
+        for (const { filename, line, version } of shown) {
+          errors.push(
+            `Please use \`@since ${sincePlaceholder}\` instead of \`@since ${version}\` in \`${filename}\` (line ${line}), so the version can be set at release time`
+          );
+        }
+        if (tags.length > shown.length) {
+          errors.push(
+            `Please also replace the ${tags.length - shown.length} other \`@since\` versions added in this PR with \`@since ${sincePlaceholder}\``
           );
         }
       }

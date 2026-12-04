@@ -7,10 +7,14 @@ const {
   getDescription,
   getInputs,
   getSectionContent,
+  getSinceVersionTags,
 } = require("./utils.js");
 
 // Hidden marker to recognise the validation comment on later runs.
 export const VALIDATION_COMMENT_MARKER = "<!-- repo-automator:pr-validation -->";
+
+// Most `@since` errors to list one by one in the validation comment.
+const MAX_SINCE_ERRORS = 10;
 
 export default class PRValidation {
   constructor(owner, repo) {
@@ -39,13 +43,15 @@ export default class PRValidation {
       validateCredits,
       validateDescription,
       validatePRTemplateSections,
+      sincePlaceholder,
     } = getInputs();
 
     if (
       !validateChangelog &&
       !validateCredits &&
       !validateDescription &&
-      !validatePRTemplateSections.length
+      !validatePRTemplateSections.length &&
+      !sincePlaceholder
     ) {
       core.info("PR validation is disabled");
       return;
@@ -96,6 +102,28 @@ export default class PRValidation {
           failed = true;
           errors.push(
             `Please fill out the **${heading}** section of the PR template`
+          );
+        }
+      }
+    }
+
+    if (sincePlaceholder) {
+      core.info("Running @since placeholder validation");
+      const files = await this.gh.getPullRequestFiles(issueNumber);
+      const tags = getSinceVersionTags(files, sincePlaceholder);
+      core.debug(`@since tags with a version: ${JSON.stringify(tags)}`);
+      if (tags.length) {
+        failed = true;
+        // Keep the comment short on PRs that add many tags.
+        const shown = tags.slice(0, MAX_SINCE_ERRORS);
+        for (const { filename, line, version } of shown) {
+          errors.push(
+            `Please use \`@since ${sincePlaceholder}\` instead of \`@since ${version}\` in \`${filename}\` (line ${line}), so the version can be set at release time`
+          );
+        }
+        if (tags.length > shown.length) {
+          errors.push(
+            `Please also replace the ${tags.length - shown.length} other \`@since\` versions added in this PR with \`@since ${sincePlaceholder}\``
           );
         }
       }
