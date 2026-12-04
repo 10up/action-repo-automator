@@ -49,7 +49,8 @@ This GitHub Action Helps with the following operations:
 | validate-changelog | true | Whether to validate the pull request changelog entry. Pass `false` to disable changelog validation |
 | validate-credits | true | Whether to validate the props given in pull request. Pass `false` to disable credits validation |
 | validate-pr-template-sections | - | Multiline list of PR template section headings (without `#` markers) that must have non-empty content. Heading level is ignored, so `What?`, `## Why?`, and `### Use of AI Tools` all work the same way. See [PR Template Section Validation](#pr-template-section-validation) for details. |
-| since-placeholder | `x.x.x` | Version placeholder that `@since` tags added in a PR must use instead of a version number, such as `x.x.x` or `n.e.x.t`. See [`@since` placeholder validation](#since-placeholder-validation). Pass `false` to disable this validation. |
+| validate-since-placeholder | false | Whether to check that `@since` tags added in a PR use the version placeholder set in `since-placeholder` instead of a version number. See [`@since` placeholder validation](#since-placeholder-validation). |
+| since-placeholder | `x.x.x` | Version placeholder that `@since` tags added in a PR must use, such as `x.x.x` or `n.e.x.t`. Only used when `validate-since-placeholder` is `true`. |
 | wait-ms | `15000` | Time to wait in milliseconds between retries to check PR mergeable status |
 | max-retries | `5` | Maximum number of retries to check PR mergeable status |
 
@@ -87,13 +88,14 @@ Each section that fails validation will produce a separate error and contribute 
 
 ## `@since` placeholder validation
 
-Many projects write `@since x.x.x` (or another placeholder such as `n.e.x.t`) in new code and replace it with the real version number during the release process. The action checks the lines a pull request adds and fails the validation when one of them has an `@since` tag with a version number, such as `@since 1.4.0`, `@since v2.0` or `@since 3.0.0-beta.1`. Lines that were already in the codebase are not checked, and text after `@since` that is not a version number is left alone.
+Many projects write `@since x.x.x` (or another placeholder such as `n.e.x.t`) in new code and replace it with the real version number during the release process. When `validate-since-placeholder` is `true`, the action checks the lines a pull request adds and fails the validation when one of them has an `@since` tag with a version number, such as `@since 1.4.0`, `@since v2.0` or `@since 3.0.0-beta.1`. Lines that were already in the codebase are not checked, and text after `@since` that is not a version number is left alone.
 
-Set the placeholder your project uses with `since-placeholder`, which defaults to `x.x.x`:
+The check is off by default, so repositories that write real versions in `@since` on purpose are not affected. Turn it on with `validate-since-placeholder` and set the placeholder your project uses with `since-placeholder`, which defaults to `x.x.x`:
 
 ```yml
 - uses: 10up/action-repo-automator@trunk
   with:
+    validate-since-placeholder: true
     since-placeholder: n.e.x.t
   env:
     GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -103,7 +105,7 @@ Each `@since` version found is listed in the [validation comment](#validation-co
 
 > - Please use `@since n.e.x.t` instead of `@since 1.4.0` in `includes/class-plugin.php` (line 42), so the version can be set at release time
 
-The check reads the files of the pull request, which requires the `pull-requests: read` permission (or `contents: read` in a public repository). To check new commits, include `synchronize` in the `pull_request` event types of your workflow. Pass `since-placeholder: false` to turn the check off.
+The check reads the files of the pull request, which requires the `pull-requests: read` permission (or `contents: read` in a public repository). To check new commits, include `synchronize` in the `pull_request` event types of your workflow.
 
 ## Validation comment
 

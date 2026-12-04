@@ -74,8 +74,12 @@ inputs:
     description: "Whether to validate the props given in pull request"
     required: false
     default: true
+  validate-since-placeholder:
+    description: "Whether to check that `@since` tags added in a PR use the version placeholder set in `since-placeholder` instead of a version number"
+    required: false
+    default: false
   since-placeholder:
-    description: "Version placeholder that `@since` tags added in a PR must use instead of a version number, such as 'x.x.x' or 'n.e.x.t'. Pass 'false' to disable this validation."
+    description: "Version placeholder that `@since` tags added in a PR must use instead of a version number, such as 'x.x.x' or 'n.e.x.t'. Only used when `validate-since-placeholder` is true."
     required: false
     default: "x.x.x"
   max-retries:

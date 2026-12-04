@@ -202,13 +202,18 @@ describe("getSinceVersionTags", () => {
 });
 
 describe("since-placeholder input", () => {
-  it("defaults to x.x.x, can be changed and can be turned off", () => {
+  it("is off by default, uses x.x.x once turned on and can be changed", () => {
     setInputs({});
-    assert.equal(getInputs().sincePlaceholder, "x.x.x");
-    setInputs({ "since-placeholder": "n.e.x.t" });
-    assert.equal(getInputs().sincePlaceholder, "n.e.x.t");
-    setInputs({ "since-placeholder": "false" });
     assert.equal(getInputs().sincePlaceholder, false);
+    setInputs({ "since-placeholder": "n.e.x.t" });
+    assert.equal(getInputs().sincePlaceholder, false);
+    setInputs({ "validate-since-placeholder": "true" });
+    assert.equal(getInputs().sincePlaceholder, "x.x.x");
+    setInputs({
+      "validate-since-placeholder": "true",
+      "since-placeholder": "n.e.x.t",
+    });
+    assert.equal(getInputs().sincePlaceholder, "n.e.x.t");
   });
 });
 
@@ -397,6 +402,7 @@ describe("PRValidation @since check", () => {
       "validate-description": "false",
       "validate-changelog": "false",
       "validate-credits": "false",
+      "validate-since-placeholder": "true",
     });
 
     calls = [];
@@ -465,8 +471,8 @@ describe("PRValidation @since check", () => {
     assert.deepEqual(callsTo("addLabel"), [["addLabel", 12, "needs:code-review"]]);
   });
 
-  it("does not read the PR files when the check is turned off", async () => {
-    process.env["INPUT_SINCE-PLACEHOLDER"] = "false";
+  it("does not read the PR files when the check is off", async () => {
+    delete process.env["INPUT_VALIDATE-SINCE-PLACEHOLDER"];
     process.env["INPUT_VALIDATE-DESCRIPTION"] = "true";
 
     await validation.run({ ...passingPR, body: "## Description of the Change\nAdds X." });

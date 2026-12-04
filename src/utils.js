@@ -43,11 +43,11 @@ export function getInputs(pullRequest = {}) {
     .map((s) => s.replace(/^#+\s*/, "").trim())
     .filter(Boolean);
 
-  // `@since` placeholder validation. Pass "false" to disable it.
+  // `@since` placeholder validation. Off unless "validate-since-placeholder" is "true".
   const sincePlaceholder =
-    core.getInput("since-placeholder") === "false"
-      ? false
-      : core.getInput("since-placeholder").trim() || "x.x.x";
+    core.getInput("validate-since-placeholder") === "true"
+      ? core.getInput("since-placeholder").trim() || "x.x.x"
+      : false;
 
   // Welcome message inputs
   const issueWelcomeMessage =
