@@ -7,7 +7,11 @@ import PRConflict from "./pr-conflict";
 import PRValidation from "./pr-validation";
 import WelcomeMessage from "./welcome-message";
 
-const { getInputs, isPullRequestEvent } = require("./utils");
+const {
+  getInputs,
+  isIgnoredLabelEvent,
+  isPullRequestEvent,
+} = require("./utils");
 
 const [owner, repo] = process.env.GITHUB_REPOSITORY.split("/");
 
@@ -38,6 +42,7 @@ export async function run() {
       assignIssues,
       addMilestone,
       assignPullRequest,
+      changelogSkipLabel,
       failLabel,
       passLabel,
       prComment,
@@ -46,6 +51,14 @@ export async function run() {
     } = getInputs(pullRequest);
     core.debug(`Pull Request: ${JSON.stringify(pullRequest)}`);
     core.debug(`Is Draft: ${JSON.stringify(isDraft)}`);
+
+    // Only the changelog skip label changes the outcome, so ignore other label changes.
+    if (isIgnoredLabelEvent(github.context.payload, changelogSkipLabel)) {
+      core.info(
+        `Skipping ${github.context.payload.action} event for the "${github.context.payload.label?.name}" label`
+      );
+      return;
+    }
 
     // Ignore release PRs.
     if (pullRequest?.head.ref && pullRequest?.head.ref.startsWith("release/")) {

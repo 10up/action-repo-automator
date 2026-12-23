@@ -47,6 +47,7 @@ This GitHub Action Helps with the following operations:
 | sync-pr-branch | false | Whether to enable automatic synchronization of the pull request branch with the base branch |
 | validate-description | true | Whether to validate the pull request description. Pass `false` to disable description validation |
 | validate-changelog | true | Whether to validate the pull request changelog entry. Pass `false` to disable changelog validation |
+| changelog-skip-label | `changelog:skip` | The label that lets a PR pass the validation without a changelog entry, see [Skipping the changelog entry](#skipping-the-changelog-entry). Pass `false` to turn it off. |
 | validate-credits | true | Whether to validate the props given in pull request. Pass `false` to disable credits validation |
 | validate-pr-template-sections | - | Multiline list of PR template section headings (without `#` markers) that must have non-empty content. Heading level is ignored, so `What?`, `## Why?`, and `### Use of AI Tools` all work the same way. See [PR Template Section Validation](#pr-template-section-validation) for details. |
 | since-placeholder | false | Version placeholder that `@since` tags added in a PR must use instead of a version number, such as `x.x.x` or `n.e.x.t`. Pass `true` to use `x.x.x`. See [`@since` placeholder validation](#since-placeholder-validation). |
@@ -84,6 +85,23 @@ For example, to require that contributors fill out the `What?`, `Why?`, and `Use
 ```
 
 Each section that fails validation will produce a separate error and contribute to the `fail-label` being applied to the PR.
+
+## Skipping the changelog entry
+
+Some pull requests should stay out of the changelog, such as an update to a dependency that does not ship in a release. A maintainer can add the `changelog:skip` label to such a pull request, and the changelog check then passes without an entry. The other checks still run.
+
+- The label applies to `validate-changelog`, and to any section listed in `validate-pr-template-sections` whose heading starts with "Changelog", such as `Changelog Entry`.
+- Set `changelog-skip-label` to use another label name, or to `false` to turn the label off.
+- Only people who can label pull requests in the repository can add the label, so the decision stays with the maintainers.
+- To have a PR checked again as soon as the label is added or removed, include `labeled` and `unlabeled` in the `pull_request` event types of your workflow, as the [example workflow](#example-workflow-file) does. Re-running a failed workflow run is not enough, because a re-run sees the labels the PR had when the run first started. Adding or removing any other label is ignored.
+
+```yml
+- uses: 10up/action-repo-automator@trunk
+  with:
+    changelog-skip-label: 'changelog:skip'
+  env:
+    GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
 
 ## `@since` placeholder validation
 
@@ -136,6 +154,8 @@ on:
       - synchronize
       - converted_to_draft
       - ready_for_review
+      - labeled
+      - unlabeled
     branches:
       - develop
 
@@ -190,6 +210,8 @@ on:
       - synchronize
       - converted_to_draft
       - ready_for_review
+      - labeled
+      - unlabeled
     branches:
       - develop
 ```

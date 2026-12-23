@@ -58574,6 +58574,8 @@ __nccwpck_require__.r(__webpack_exports__);
 /* harmony export */   getInputs: () => (/* binding */ getInputs),
 /* harmony export */   getSectionContent: () => (/* binding */ getSectionContent),
 /* harmony export */   getSinceVersionTags: () => (/* binding */ getSinceVersionTags),
+/* harmony export */   hasLabel: () => (/* binding */ hasLabel),
+/* harmony export */   isIgnoredLabelEvent: () => (/* binding */ isIgnoredLabelEvent),
 /* harmony export */   isPullRequestEvent: () => (/* binding */ isPullRequestEvent),
 /* harmony export */   versionCompare: () => (/* binding */ versionCompare),
 /* harmony export */   wait: () => (/* binding */ wait)
@@ -58616,6 +58618,12 @@ function getInputs(pullRequest = {}) {
       ? false
       : core.getInput("comment-template") ||
         "{author} thanks for the PR! Could you please fill out the PR template so that we can properly review and merge this?";
+
+  // Label that lets a PR pass validation without a changelog entry. "false" turns it off.
+  const changelogSkipLabel =
+    core.getInput("changelog-skip-label") === "false"
+      ? false
+      : core.getInput("changelog-skip-label") || "changelog:skip";
 
   // PR template section validation
   const rawTemplateSections = core.getMultilineInput("validate-pr-template-sections") || [];
@@ -58698,6 +58706,9 @@ function getInputs(pullRequest = {}) {
     `Changelog Validation: ${validateChangelog} (${typeof validateChangelog})`
   );
   core.debug(
+    `Changelog Skip Label: ${changelogSkipLabel} (${typeof changelogSkipLabel})`
+  );
+  core.debug(
     `Credits Validation: ${validateCredits} (${typeof validateCredits})`
   );
   core.debug(
@@ -58740,6 +58751,7 @@ function getInputs(pullRequest = {}) {
     addMilestone,
     assignPullRequest,
     validateChangelog,
+    changelogSkipLabel,
     commentTemplate,
     conflictLabel,
     conflictComment,
@@ -58940,6 +58952,40 @@ function getSinceVersionTags(files, placeholder) {
  */
 function isPullRequestEvent(eventName) {
   return ["pull_request", "pull_request_target"].includes(eventName);
+}
+
+/**
+ * Whether a list of labels has the given label. Letter case is ignored, as GitHub does.
+ *
+ * @param {object[]} labels Labels of an issue or pull request
+ * @param {string|false} name Label name to look for
+ * @returns boolean
+ */
+function hasLabel(labels, name) {
+  if (!name || !Array.isArray(labels)) {
+    return false;
+  }
+
+  return labels.some(
+    (label) => label?.name?.toLowerCase() === name.toLowerCase()
+  );
+}
+
+/**
+ * Whether a pull request event is a label change the action has no reason to act on.
+ * The only label that changes what the action does is the changelog skip label, so adding
+ * or removing any other label (including the ones the action adds itself) is ignored.
+ *
+ * @param {object} payload Event payload
+ * @param {string|false} changelogSkipLabel Name of the changelog skip label, or false if it is off
+ * @returns boolean
+ */
+function isIgnoredLabelEvent(payload, changelogSkipLabel) {
+  if (!["labeled", "unlabeled"].includes(payload?.action)) {
+    return false;
+  }
+
+  return !hasLabel([payload.label], changelogSkipLabel);
 }
 
 /**
@@ -64418,6 +64464,7 @@ const {
   getInputs: pr_validation_getInputs,
   getSectionContent,
   getSinceVersionTags,
+  hasLabel,
 } = __nccwpck_require__(5804);
 
 // Hidden marker to recognise the validation comment on later runs.
@@ -64450,6 +64497,7 @@ class PRValidation {
       prReviewers,
       commentTemplate,
       validateChangelog,
+      changelogSkipLabel,
       validateCredits,
       validateDescription,
       validatePRTemplateSections,
@@ -64469,7 +64517,15 @@ class PRValidation {
 
     let failed = false;
     const errors = [];
-    if (validateChangelog) {
+    // A maintainer can label a PR that should stay out of the changelog.
+    const skipChangelog = hasLabel(labels, changelogSkipLabel);
+    if (skipChangelog) {
+      pr_validation_core.info(
+        `Skipping changelog validation, the PR has the "${changelogSkipLabel}" label`
+      );
+    }
+
+    if (validateChangelog && !skipChangelog) {
       pr_validation_core.info("Running changelog validation");
       const changelog = getChangelog(pullRequest);
       pr_validation_core.debug(`Changelog: ${JSON.stringify(changelog)}`);
@@ -64506,6 +64562,9 @@ class PRValidation {
         pullRequest.base?.ref
       );
       for (const heading of validatePRTemplateSections) {
+        if (skipChangelog && /^changelog\b/i.test(heading)) {
+          continue;
+        }
         const content = getSectionContent(pullRequest, heading, template);
         pr_validation_core.debug(`Section "${heading}": ${content}`);
         if (!content.length) {
@@ -64753,7 +64812,11 @@ const pull_request_github = __nccwpck_require__(3228);
 
 
 
-const { getInputs: pull_request_getInputs, isPullRequestEvent: pull_request_isPullRequestEvent } = __nccwpck_require__(5804);
+const {
+  getInputs: pull_request_getInputs,
+  isIgnoredLabelEvent,
+  isPullRequestEvent: pull_request_isPullRequestEvent,
+} = __nccwpck_require__(5804);
 
 const [pull_request_owner, pull_request_repo] = process.env.GITHUB_REPOSITORY.split("/");
 
@@ -64784,6 +64847,7 @@ async function pull_request_run() {
       assignIssues,
       addMilestone,
       assignPullRequest,
+      changelogSkipLabel,
       failLabel,
       passLabel,
       prComment,
@@ -64792,6 +64856,14 @@ async function pull_request_run() {
     } = pull_request_getInputs(pullRequest);
     pull_request_core.debug(`Pull Request: ${JSON.stringify(pullRequest)}`);
     pull_request_core.debug(`Is Draft: ${JSON.stringify(isDraft)}`);
+
+    // Only the changelog skip label changes the outcome, so ignore other label changes.
+    if (isIgnoredLabelEvent(pull_request_github.context.payload, changelogSkipLabel)) {
+      pull_request_core.info(
+        `Skipping ${pull_request_github.context.payload.action} event for the "${pull_request_github.context.payload.label?.name}" label`
+      );
+      return;
+    }
 
     // Ignore release PRs.
     if (pullRequest?.head.ref && pullRequest?.head.ref.startsWith("release/")) {

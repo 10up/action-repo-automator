@@ -70,6 +70,10 @@ inputs:
     description: "Whether to validate the pull request changelog entry"
     required: false
     default: true
+  changelog-skip-label:
+    description: "The label that lets a pull request pass the validation without a changelog entry. Pass 'false' to turn it off."
+    required: false
+    default: "changelog:skip"
   validate-credits:
     description: "Whether to validate the props given in pull request"
     required: false

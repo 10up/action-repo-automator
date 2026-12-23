@@ -37,6 +37,12 @@ export function getInputs(pullRequest = {}) {
       : core.getInput("comment-template") ||
         "{author} thanks for the PR! Could you please fill out the PR template so that we can properly review and merge this?";
 
+  // Label that lets a PR pass validation without a changelog entry. "false" turns it off.
+  const changelogSkipLabel =
+    core.getInput("changelog-skip-label") === "false"
+      ? false
+      : core.getInput("changelog-skip-label") || "changelog:skip";
+
   // PR template section validation
   const rawTemplateSections = core.getMultilineInput("validate-pr-template-sections") || [];
   const validatePRTemplateSections = rawTemplateSections
@@ -118,6 +124,9 @@ export function getInputs(pullRequest = {}) {
     `Changelog Validation: ${validateChangelog} (${typeof validateChangelog})`
   );
   core.debug(
+    `Changelog Skip Label: ${changelogSkipLabel} (${typeof changelogSkipLabel})`
+  );
+  core.debug(
     `Credits Validation: ${validateCredits} (${typeof validateCredits})`
   );
   core.debug(
@@ -160,6 +169,7 @@ export function getInputs(pullRequest = {}) {
     addMilestone,
     assignPullRequest,
     validateChangelog,
+    changelogSkipLabel,
     commentTemplate,
     conflictLabel,
     conflictComment,
@@ -360,6 +370,40 @@ export function getSinceVersionTags(files, placeholder) {
  */
 export function isPullRequestEvent(eventName) {
   return ["pull_request", "pull_request_target"].includes(eventName);
+}
+
+/**
+ * Whether a list of labels has the given label. Letter case is ignored, as GitHub does.
+ *
+ * @param {object[]} labels Labels of an issue or pull request
+ * @param {string|false} name Label name to look for
+ * @returns boolean
+ */
+export function hasLabel(labels, name) {
+  if (!name || !Array.isArray(labels)) {
+    return false;
+  }
+
+  return labels.some(
+    (label) => label?.name?.toLowerCase() === name.toLowerCase()
+  );
+}
+
+/**
+ * Whether a pull request event is a label change the action has no reason to act on.
+ * The only label that changes what the action does is the changelog skip label, so adding
+ * or removing any other label (including the ones the action adds itself) is ignored.
+ *
+ * @param {object} payload Event payload
+ * @param {string|false} changelogSkipLabel Name of the changelog skip label, or false if it is off
+ * @returns boolean
+ */
+export function isIgnoredLabelEvent(payload, changelogSkipLabel) {
+  if (!["labeled", "unlabeled"].includes(payload?.action)) {
+    return false;
+  }
+
+  return !hasLabel([payload.label], changelogSkipLabel);
 }
 
 /**
