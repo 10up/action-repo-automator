@@ -1,5 +1,8 @@
 const core = require("@actions/core");
 
+// Every hidden marker the action leaves in a comment it writes starts like this.
+export const ACTION_COMMENT_MARKER_PREFIX = "<!-- repo-automator:";
+
 /**
  * Get inputs from workflow file.
  *
@@ -71,6 +74,15 @@ export function getInputs(pullRequest = {}) {
       ? false
       : core.getInput("pr-comment") || false;
   const ignoreUsers = core.getMultilineInput("comment-ignore-users") || [];
+
+  // Co-authored-by comment inputs. Off by default.
+  const coAuthoredByComment =
+    core.getInput("co-authored-by-comment") === "true";
+  const coAuthoredByIgnoreUsers = (
+    core.getMultilineInput("co-authored-by-ignore-users") || []
+  )
+    .map((user) => user.trim())
+    .filter(Boolean);
 
   // PR reviewer inputs
   const authorLogin = pullRequest?.user?.login;
@@ -148,6 +160,12 @@ export function getInputs(pullRequest = {}) {
   );
   core.debug(`Ignore Users: ${ignoreUsers} (${typeof ignoreUsers})`);
   core.debug(
+    `Co-authored-by Comment: ${coAuthoredByComment} (${typeof coAuthoredByComment})`
+  );
+  core.debug(
+    `Co-authored-by Ignore Users: ${coAuthoredByIgnoreUsers} (${typeof coAuthoredByIgnoreUsers})`
+  );
+  core.debug(
     `Since Placeholder: ${sincePlaceholder} (${typeof sincePlaceholder})`
   );
   core.debug(
@@ -159,6 +177,8 @@ export function getInputs(pullRequest = {}) {
     validatePRTemplateSections,
     addMilestone,
     assignPullRequest,
+    coAuthoredByComment,
+    coAuthoredByIgnoreUsers,
     validateChangelog,
     commentTemplate,
     conflictLabel,
@@ -360,6 +380,30 @@ export function getSinceVersionTags(files, placeholder) {
  */
 export function isPullRequestEvent(eventName) {
   return ["pull_request", "pull_request_target"].includes(eventName);
+}
+
+/**
+ * Get the number of the pull request that a review or comment event is about.
+ *
+ * @param {object} payload Payload of a pull_request_review, pull_request_review_comment or issue_comment event
+ * @returns {number|null} Pull request number, or null if there is nothing to act on
+ */
+export function getActivityPullRequestNumber(payload) {
+  // A comment the action wrote itself changes nothing.
+  if (payload?.comment?.body?.includes(ACTION_COMMENT_MARKER_PREFIX)) {
+    return null;
+  }
+
+  if (payload?.pull_request?.number) {
+    return payload.pull_request.number;
+  }
+
+  // Comments on a pull request arrive as issue comments.
+  if (payload?.issue?.pull_request && payload.issue.number) {
+    return payload.issue.number;
+  }
+
+  return null;
 }
 
 /**
