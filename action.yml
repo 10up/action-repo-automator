@@ -51,6 +51,13 @@ inputs:
   comment-ignore-users:
     description: "List of users to ignore for adding comments when the issue or PR is opened by them."
     required: false
+  co-authored-by-comment:
+    description: "Whether to keep a comment on each pull request that lists a Co-authored-by trailer for everyone who contributed to it or to the issues it closes"
+    required: false
+    default: false
+  co-authored-by-ignore-users:
+    description: "List of users to leave out of the Co-authored-by comment: GitHub usernames, or the name or email of a commit author without a GitHub account"
+    required: false
   reviewers:
     description: "List of Reviewers to request PR review after passing all validation checks"
     required: false

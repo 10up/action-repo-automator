@@ -58568,6 +58568,8 @@ function wrappy (fn, cb) {
 "use strict";
 __nccwpck_require__.r(__webpack_exports__);
 /* harmony export */ __nccwpck_require__.d(__webpack_exports__, {
+/* harmony export */   ACTION_COMMENT_MARKER_PREFIX: () => (/* binding */ ACTION_COMMENT_MARKER_PREFIX),
+/* harmony export */   getActivityPullRequestNumber: () => (/* binding */ getActivityPullRequestNumber),
 /* harmony export */   getChangelog: () => (/* binding */ getChangelog),
 /* harmony export */   getCredits: () => (/* binding */ getCredits),
 /* harmony export */   getDescription: () => (/* binding */ getDescription),
@@ -58579,6 +58581,9 @@ __nccwpck_require__.r(__webpack_exports__);
 /* harmony export */   wait: () => (/* binding */ wait)
 /* harmony export */ });
 const core = __nccwpck_require__(7484);
+
+// Every hidden marker the action leaves in a comment it writes starts like this.
+const ACTION_COMMENT_MARKER_PREFIX = "<!-- repo-automator:";
 
 /**
  * Get inputs from workflow file.
@@ -58651,6 +58656,15 @@ function getInputs(pullRequest = {}) {
       ? false
       : core.getInput("pr-comment") || false;
   const ignoreUsers = core.getMultilineInput("comment-ignore-users") || [];
+
+  // Co-authored-by comment inputs. Off by default.
+  const coAuthoredByComment =
+    core.getInput("co-authored-by-comment") === "true";
+  const coAuthoredByIgnoreUsers = (
+    core.getMultilineInput("co-authored-by-ignore-users") || []
+  )
+    .map((user) => user.trim())
+    .filter(Boolean);
 
   // PR reviewer inputs
   const authorLogin = pullRequest?.user?.login;
@@ -58728,6 +58742,12 @@ function getInputs(pullRequest = {}) {
   );
   core.debug(`Ignore Users: ${ignoreUsers} (${typeof ignoreUsers})`);
   core.debug(
+    `Co-authored-by Comment: ${coAuthoredByComment} (${typeof coAuthoredByComment})`
+  );
+  core.debug(
+    `Co-authored-by Ignore Users: ${coAuthoredByIgnoreUsers} (${typeof coAuthoredByIgnoreUsers})`
+  );
+  core.debug(
     `Since Placeholder: ${sincePlaceholder} (${typeof sincePlaceholder})`
   );
   core.debug(
@@ -58739,6 +58759,8 @@ function getInputs(pullRequest = {}) {
     validatePRTemplateSections,
     addMilestone,
     assignPullRequest,
+    coAuthoredByComment,
+    coAuthoredByIgnoreUsers,
     validateChangelog,
     commentTemplate,
     conflictLabel,
@@ -58940,6 +58962,30 @@ function getSinceVersionTags(files, placeholder) {
  */
 function isPullRequestEvent(eventName) {
   return ["pull_request", "pull_request_target"].includes(eventName);
+}
+
+/**
+ * Get the number of the pull request that a review or comment event is about.
+ *
+ * @param {object} payload Payload of a pull_request_review, pull_request_review_comment or issue_comment event
+ * @returns {number|null} Pull request number, or null if there is nothing to act on
+ */
+function getActivityPullRequestNumber(payload) {
+  // A comment the action wrote itself changes nothing.
+  if (payload?.comment?.body?.includes(ACTION_COMMENT_MARKER_PREFIX)) {
+    return null;
+  }
+
+  if (payload?.pull_request?.number) {
+    return payload.pull_request.number;
+  }
+
+  // Comments on a pull request arrive as issue comments.
+  if (payload?.issue?.pull_request && payload.issue.number) {
+    return payload.issue.number;
+  }
+
+  return null;
 }
 
 /**
@@ -63921,6 +63967,83 @@ class GitHub {
   }
 
   /**
+   * Get a pull request as the REST API returns it.
+   *
+   * @param {number} prNumber Pull request number
+   * @returns {object} pull request
+   */
+  async getPullRequestDetails(prNumber) {
+    const response = await this.octokit.pulls.get({
+      owner: this.owner,
+      repo: this.repo,
+      pull_number: prNumber,
+    });
+
+    return response.data;
+  }
+
+  /**
+   * Get all commits of a pull request.
+   *
+   * @param {number} prNumber Pull request number
+   * @returns {object[]} commits
+   */
+  async getPullRequestCommits(prNumber) {
+    return this.octokit.paginate(this.octokit.pulls.listCommits, {
+      owner: this.owner,
+      repo: this.repo,
+      pull_number: prNumber,
+      per_page: 100,
+    });
+  }
+
+  /**
+   * Get all reviews of a pull request.
+   *
+   * @param {number} prNumber Pull request number
+   * @returns {object[]} reviews
+   */
+  async getPullRequestReviews(prNumber) {
+    return this.octokit.paginate(this.octokit.pulls.listReviews, {
+      owner: this.owner,
+      repo: this.repo,
+      pull_number: prNumber,
+      per_page: 100,
+    });
+  }
+
+  /**
+   * Get all review comments (the comments on lines of the diff) of a pull request.
+   *
+   * @param {number} prNumber Pull request number
+   * @returns {object[]} review comments
+   */
+  async getPullRequestReviewComments(prNumber) {
+    return this.octokit.paginate(this.octokit.pulls.listReviewComments, {
+      owner: this.owner,
+      repo: this.repo,
+      pull_number: prNumber,
+      per_page: 100,
+    });
+  }
+
+  /**
+   * Get an issue.
+   *
+   * @param {number} issueNumber Issue number
+   * @returns {object} issue
+   */
+  async getIssue(issueNumber) {
+    const response = await this.octokit.issues.get({
+      owner: this.owner,
+      repo: this.repo,
+      issue_number: issueNumber,
+    });
+
+    return response.data;
+  }
+
+  /**
    * Get all OPEN pull requests of repo.
    *
    * @returns {array} array of pull requests
@@ -64407,6 +64530,257 @@ class AutoComment {
   }
 }
 
+;// CONCATENATED MODULE: ./src/co-authors.js
+const co_authors_core = __nccwpck_require__(7484);
+
+
+const { ACTION_COMMENT_MARKER_PREFIX, getInputs: co_authors_getInputs } = __nccwpck_require__(5804);
+
+// Hidden marker to recognise the comment on later runs.
+const CO_AUTHORS_COMMENT_MARKER = `${ACTION_COMMENT_MARKER_PREFIX}co-authors -->`;
+
+// The noreply address GitHub gives each account: "ID+login@users.noreply.github.com",
+// or "login@users.noreply.github.com" for accounts created before July 2017.
+const NOREPLY_EMAIL = /^(?:(\d+)\+)?([^@+\s]+)@users\.noreply\.github\.com$/i;
+
+const TRAILER = /^co-authored-by:\s*(.+?)\s*<([^<>\s]+)>\s*$/gim;
+
+const isBot = (user) => user.type === "Bot" || /\[bot\]$/i.test(user.login);
+
+const isActionComment = ({ body }) =>
+  !!body && body.includes(ACTION_COMMENT_MARKER_PREFIX);
+
+/**
+ * Work out who contributed to a pull request, other than its author.
+ * Looks at the authors and co-authors of its commits, the people who reviewed or commented
+ * on it, and the authors and commenters of the issues it closes.
+ *
+ * @param {object} data What the GitHub REST API returns about the pull request
+ * @param {object} data.pullRequest The pull request
+ * @param {object[]} data.commits Its commits
+ * @param {object[]} data.reviews Its reviews
+ * @param {object[]} data.comments Its conversation comments
+ * @param {object[]} data.reviewComments Its review (line) comments
+ * @param {object[]} data.issues The issues it closes, each as `{ issue, comments }`
+ * @param {string[]} ignoreUsers GitHub usernames to leave out, or the name or email of a commit author without an account
+ * @returns {object[]} Contributors as `{ name, email, sources }`, in the order commits, reviews, comments, linked issues
+ */
+function collectContributors(data, ignoreUsers = []) {
+  const {
+    pullRequest,
+    commits = [],
+    reviews = [],
+    comments = [],
+    reviewComments = [],
+    issues = [],
+  } = data;
+  const authorLogin = pullRequest?.user?.login?.toLowerCase();
+  const ignored = new Set(
+    ignoreUsers.map((entry) => entry.trim().toLowerCase()).filter(Boolean)
+  );
+  const contributors = new Map();
+
+  const add = (key, name, email, source) => {
+    if (!contributors.has(key)) {
+      contributors.set(key, { name, email, sources: [] });
+    }
+    const contributor = contributors.get(key);
+    if (!contributor.sources.includes(source)) {
+      contributor.sources.push(source);
+    }
+    return contributor;
+  };
+
+  const isLeftOut = (login) =>
+    login.toLowerCase() === authorLogin || ignored.has(login.toLowerCase());
+
+  const addUser = (user, source) => {
+    if (!user?.login || isBot(user) || isLeftOut(user.login)) {
+      return;
+    }
+    // Credit with the noreply address, so it does not depend on a public email address.
+    const contributor = add(`login:${user.login.toLowerCase()}`, user.login, "", source);
+    contributor.name = user.login;
+    contributor.email = `${user.id}+${user.login}@users.noreply.github.com`;
+  };
+
+  // The commit emails of GitHub users, so that a trailer with the same email is the same person.
+  const usersByEmail = new Map();
+  const changes = commits.filter((item) => (item.parents?.length || 0) < 2);
+  for (const { author, commit } of changes) {
+    if (author?.login && commit?.author?.email) {
+      usersByEmail.set(commit.author.email.toLowerCase(), author);
+    }
+  }
+
+  const addIdentity = (name, email, source) => {
+    const user = usersByEmail.get(email.toLowerCase());
+    if (user) {
+      addUser(user, source);
+      return;
+    }
+
+    const [, id, login] = NOREPLY_EMAIL.exec(email) || [];
+    if (id) {
+      addUser({ login, id: Number(id), type: "User" }, source);
+      return;
+    }
+    if (/\[bot\]/i.test(`${name} ${email}`)) {
+      return;
+    }
+    if (login) {
+      // An older noreply address has no ID in it, so keep the trailer as it was written.
+      if (!isLeftOut(login)) {
+        add(`login:${login.toLowerCase()}`, name, email, source);
+      }
+      return;
+    }
+    if (ignored.has(name.toLowerCase()) || ignored.has(email.toLowerCase())) {
+      return;
+    }
+    add(`email:${email.toLowerCase()}`, name, email, source);
+  };
+
+  for (const { author, commit } of changes) {
+    if (author?.login) {
+      addUser(author, "commits");
+    } else if (commit?.author?.name && commit.author.email) {
+      addIdentity(commit.author.name, commit.author.email, "commits");
+    }
+    for (const [, name, email] of (commit?.message || "").matchAll(TRAILER)) {
+      addIdentity(name, email, "commits");
+    }
+  }
+
+  for (const review of reviews) {
+    addUser(review.user, "reviews");
+  }
+
+  for (const comment of [...reviewComments, ...comments]) {
+    if (!isActionComment(comment)) {
+      addUser(comment.user, "comments");
+    }
+  }
+
+  for (const { issue, comments: issueComments = [] } of issues) {
+    addUser(issue?.user, "linked issues");
+    for (const comment of issueComments) {
+      if (!isActionComment(comment)) {
+        addUser(comment.user, "linked issues");
+      }
+    }
+  }
+
+  return [...contributors.values()];
+}
+
+/**
+ * Build the comment that lists a `Co-authored-by` trailer for each contributor.
+ *
+ * @param {object[]} contributors Contributors, as returned by collectContributors
+ * @returns {string} Comment body, or an empty string when there is nobody to credit
+ */
+function buildCoAuthorsComment(contributors) {
+  if (!contributors.length) {
+    return "";
+  }
+
+  return [
+    "The people below contributed to this pull request or to an issue it closes. When squash merging, add the trailers for everyone who should be credited to the end of the commit description, after a blank line. The PR author is left out, as they are already the author of the squash commit.",
+    "",
+    "```",
+    ...contributors.map(({ name, email }) => `Co-authored-by: ${name} <${email}>`),
+    "```",
+    "",
+    "| Contributor | Contributed through |",
+    "| --- | --- |",
+    ...contributors.map(
+      ({ name, sources }) =>
+        `| ${name.replace(/\|/g, "\\|")} | ${sources.join(", ")} |`
+    ),
+    "",
+    CO_AUTHORS_COMMENT_MARKER,
+  ].join("\n");
+}
+
+class CoAuthors {
+  constructor(owner, repo) {
+    this.repo = repo;
+    this.owner = owner;
+    this.gh = new GitHub({
+      owner: this.owner,
+      repo: this.repo,
+    });
+  }
+
+  /**
+   * Keep the comment with `Co-authored-by` trailers on a pull request up to date.
+   *
+   * @param {number} prNumber Pull request number
+   * @returns void
+   */
+  async run(prNumber) {
+    const { coAuthoredByIgnoreUsers } = co_authors_getInputs();
+
+    try {
+      const pullRequest = await this.gh.getPullRequestDetails(prNumber);
+      if (
+        pullRequest.state !== "open" ||
+        pullRequest.draft ||
+        "Bot" === pullRequest.user?.type ||
+        pullRequest.head?.ref?.startsWith("release/")
+      ) {
+        co_authors_core.info("Skipping the Co-authored-by comment for this PR");
+        return;
+      }
+
+      const [commits, reviews, reviewComments, comments, closingIssues] =
+        await Promise.all([
+          this.gh.getPullRequestCommits(prNumber),
+          this.gh.getPullRequestReviews(prNumber),
+          this.gh.getPullRequestReviewComments(prNumber),
+          this.gh.getComments(prNumber),
+          this.gh.getClosingIssues(prNumber),
+        ]);
+
+      const issues = [];
+      for (const { id, number } of closingIssues) {
+        const issue = await this.gh.getIssue(number);
+        // A PR can close an issue of another repository. Reading that number here gives a different issue.
+        if (issue?.node_id !== id) {
+          continue;
+        }
+        issues.push({ issue, comments: await this.gh.getComments(number) });
+      }
+
+      const contributors = collectContributors(
+        { pullRequest, commits, reviews, reviewComments, comments, issues },
+        coAuthoredByIgnoreUsers
+      );
+      co_authors_core.debug(`Contributors: ${JSON.stringify(contributors)}`);
+
+      const isCoAuthorsComment = ({ body }) =>
+        !!body && body.includes(CO_AUTHORS_COMMENT_MARKER);
+
+      if (!contributors.length) {
+        await this.gh.removeComments(prNumber, isCoAuthorsComment);
+        return;
+      }
+
+      await this.gh.upsertComment(
+        prNumber,
+        buildCoAuthorsComment(contributors),
+        isCoAuthorsComment
+      );
+    } catch (error) {
+      // Keep the comment as it is rather than rewrite it from incomplete data.
+      co_authors_core.warning(
+        `Could not update the Co-authored-by comment on PR #${prNumber}: ${error}`
+      );
+    }
+  }
+}
+
 ;// CONCATENATED MODULE: ./src/pr-validation.js
 const pr_validation_core = __nccwpck_require__(7484);
 
@@ -64753,6 +65127,7 @@ const pull_request_github = __nccwpck_require__(3228);
 
 
 
+
 const { getInputs: pull_request_getInputs, isPullRequestEvent: pull_request_isPullRequestEvent } = __nccwpck_require__(5804);
 
 const [pull_request_owner, pull_request_repo] = process.env.GITHUB_REPOSITORY.split("/");
@@ -64784,6 +65159,7 @@ async function pull_request_run() {
       assignIssues,
       addMilestone,
       assignPullRequest,
+      coAuthoredByComment,
       failLabel,
       passLabel,
       prComment,
@@ -64854,6 +65230,12 @@ async function pull_request_run() {
       return;
     }
 
+    // Keep the comment that lists Co-authored-by trailers up to date.
+    if (coAuthoredByComment) {
+      const coAuthors = new CoAuthors(pull_request_owner, pull_request_repo);
+      await coAuthors.run(issueNumber);
+    }
+
     // Start validation.
     const prValidation = new PRValidation(pull_request_owner, pull_request_repo);
     await prValidation.run(pullRequest);
@@ -64862,6 +65244,37 @@ async function pull_request_run() {
       pull_request_core.setFailed(error.message);
     }
   }
+}
+
+;// CONCATENATED MODULE: ./src/pull-request-activity.js
+const pull_request_activity_core = __nccwpck_require__(7484);
+const pull_request_activity_github = __nccwpck_require__(3228);
+
+
+
+const { getActivityPullRequestNumber, getInputs: pull_request_activity_getInputs } = __nccwpck_require__(5804);
+
+const [pull_request_activity_owner, pull_request_activity_repo] = process.env.GITHUB_REPOSITORY.split("/");
+
+/**
+ * Handle a review of, or a comment on, a pull request.
+ */
+async function pull_request_activity_run() {
+  const { coAuthoredByComment } = pull_request_activity_getInputs();
+  if (!coAuthoredByComment) {
+    pull_request_activity_core.info("The Co-authored-by comment is off. Skipping...");
+    return;
+  }
+
+  const prNumber = getActivityPullRequestNumber(pull_request_activity_github.context.payload);
+  if (!prNumber) {
+    pull_request_activity_core.info("Not a review or comment on a pull request. Skipping...");
+    return;
+  }
+
+  // A new review or comment can add someone to the Co-authored-by comment.
+  const coAuthors = new CoAuthors(pull_request_activity_owner, pull_request_activity_repo);
+  await coAuthors.run(prNumber);
 }
 
 ;// CONCATENATED MODULE: ./src/issues.js
@@ -64907,6 +65320,7 @@ const index_github = __nccwpck_require__(3228);
 
 
 
+
 async function index_run() {
   try {
     const eventName = index_github.context.eventName;
@@ -64921,6 +65335,13 @@ async function index_run() {
       case "pull_request":
       case "pull_request_target": {
         await pull_request_run();
+        break;
+      }
+
+      case "pull_request_review":
+      case "pull_request_review_comment":
+      case "issue_comment": {
+        await pull_request_activity_run();
         break;
       }
 

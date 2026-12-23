@@ -2,6 +2,7 @@ const core = require("@actions/core");
 const github = require("@actions/github");
 
 import AutoComment from "./auto-comment";
+import CoAuthors from "./co-authors";
 import GitHub from "./github";
 import PRConflict from "./pr-conflict";
 import PRValidation from "./pr-validation";
@@ -38,6 +39,7 @@ export async function run() {
       assignIssues,
       addMilestone,
       assignPullRequest,
+      coAuthoredByComment,
       failLabel,
       passLabel,
       prComment,
@@ -106,6 +108,12 @@ export async function run() {
 
       core.info("Skipping DRAFT PR validation!");
       return;
+    }
+
+    // Keep the comment that lists Co-authored-by trailers up to date.
+    if (coAuthoredByComment) {
+      const coAuthors = new CoAuthors(owner, repo);
+      await coAuthors.run(issueNumber);
     }
 
     // Start validation.

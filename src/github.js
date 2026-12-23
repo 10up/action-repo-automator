@@ -605,6 +605,83 @@ export default class GitHub {
   }
 
   /**
+   * Get a pull request as the REST API returns it.
+   *
+   * @param {number} prNumber Pull request number
+   * @returns {object} pull request
+   */
+  async getPullRequestDetails(prNumber) {
+    const response = await this.octokit.pulls.get({
+      owner: this.owner,
+      repo: this.repo,
+      pull_number: prNumber,
+    });
+
+    return response.data;
+  }
+
+  /**
+   * Get all commits of a pull request.
+   *
+   * @param {number} prNumber Pull request number
+   * @returns {object[]} commits
+   */
+  async getPullRequestCommits(prNumber) {
+    return this.octokit.paginate(this.octokit.pulls.listCommits, {
+      owner: this.owner,
+      repo: this.repo,
+      pull_number: prNumber,
+      per_page: 100,
+    });
+  }
+
+  /**
+   * Get all reviews of a pull request.
+   *
+   * @param {number} prNumber Pull request number
+   * @returns {object[]} reviews
+   */
+  async getPullRequestReviews(prNumber) {
+    return this.octokit.paginate(this.octokit.pulls.listReviews, {
+      owner: this.owner,
+      repo: this.repo,
+      pull_number: prNumber,
+      per_page: 100,
+    });
+  }
+
+  /**
+   * Get all review comments (the comments on lines of the diff) of a pull request.
+   *
+   * @param {number} prNumber Pull request number
+   * @returns {object[]} review comments
+   */
+  async getPullRequestReviewComments(prNumber) {
+    return this.octokit.paginate(this.octokit.pulls.listReviewComments, {
+      owner: this.owner,
+      repo: this.repo,
+      pull_number: prNumber,
+      per_page: 100,
+    });
+  }
+
+  /**
+   * Get an issue.
+   *
+   * @param {number} issueNumber Issue number
+   * @returns {object} issue
+   */
+  async getIssue(issueNumber) {
+    const response = await this.octokit.issues.get({
+      owner: this.owner,
+      repo: this.repo,
+      issue_number: issueNumber,
+    });
+
+    return response.data;
+  }
+
+  /**
    * Get all OPEN pull requests of repo.
    *
    * @returns {array} array of pull requests

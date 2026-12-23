@@ -3,6 +3,7 @@ const github = require("@actions/github");
 
 import { run as runPush } from "./src/push";
 import { run as runPullRequest } from "./src/pull-request";
+import { run as runPullRequestActivity } from "./src/pull-request-activity";
 import { run as runIssues } from "./src/issues";
 
 async function run() {
@@ -19,6 +20,13 @@ async function run() {
       case "pull_request":
       case "pull_request_target": {
         await runPullRequest();
+        break;
+      }
+
+      case "pull_request_review":
+      case "pull_request_review_comment":
+      case "issue_comment": {
+        await runPullRequestActivity();
         break;
       }
 

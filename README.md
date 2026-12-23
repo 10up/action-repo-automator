@@ -18,6 +18,7 @@ This GitHub Action Helps with the following operations:
 - **Auto-comment merge conflicts:** Automatically adds a comment to PRs with merge conflicts to notify the PR author, and once a conflict is resolved, the comment is automatically removed.
 - **Auto-Sync PR branch:** Automatically keeps the pull request branch up to date with the base branch.
 - **Welcome first-time contributors:** Greet first-time contributors with a warm welcome message on their first issue or PR to the project.
+- **Co-authored-by comment:** Keeps a comment on each PR with a `Co-authored-by` trailer for everyone who contributed to it or to the issues it closes, ready to copy into the squash merge commit.
 - **Auto-comment on new Issues/PRs:** Automatically adds a comment to newly opened issues and PRs. This can be used to request users to provide as much context as possible or share links to your contributing guidelines, or anything else that suits your use case.
 
 ## Configuration
@@ -43,6 +44,8 @@ This GitHub Action Helps with the following operations:
 | issue-comment | false | Comment template for adding a comment to a newly opened issue |
 | pr-comment | false | Comment template for adding a comment to a newly opened pull request |
 | comment-ignore-users | - | List of users to ignore for adding comments when the issue or PR is opened by them.  Add prefix `team:` if you want to ignore users from the team. |
+| co-authored-by-comment | false | Whether to keep a comment on each PR that lists a `Co-authored-by` trailer for everyone who contributed to it, see [Co-authored-by comment](#co-authored-by-comment). |
+| co-authored-by-ignore-users | - | List of users to leave out of the Co-authored-by comment: GitHub usernames, or the name or email of a commit author without a GitHub account. |
 | reviewers | `team:open-source-practice` | List of Reviewers to request PR review after passing all validation checks. Add prefix `team:` if you want to request review from the team.
 | sync-pr-branch | false | Whether to enable automatic synchronization of the pull request branch with the base branch |
 | validate-description | true | Whether to validate the pull request description. Pass `false` to disable description validation |
@@ -104,6 +107,58 @@ Each `@since` version found is listed in the [validation comment](#validation-co
 > - Please use `@since n.e.x.t` instead of `@since 1.4.0` in `includes/class-plugin.php` (line 42), so the version can be set at release time
 
 The check reads the files of the pull request, which requires the `pull-requests: read` permission (or `contents: read` in a public repository). To check new commits, include `synchronize` in the `pull_request` event types of your workflow.
+
+## Co-authored-by comment
+
+When `co-authored-by-comment` is `true`, the action keeps one comment on each pull request with a `Co-authored-by` trailer for everyone who contributed to it. Whoever squash merges the PR can copy the trailers into the commit description, so the people who helped are credited in the commit history:
+
+````markdown
+The people below contributed to this pull request or to an issue it closes. When squash merging, add the trailers for everyone who should be credited to the end of the commit description, after a blank line. The PR author is left out, as they are already the author of the squash commit.
+
+```
+Co-authored-by: octocat <583231+octocat@users.noreply.github.com>
+Co-authored-by: hubot <2+hubot@users.noreply.github.com>
+```
+
+| Contributor | Contributed through |
+| --- | --- |
+| octocat | commits, reviews |
+| hubot | linked issues |
+````
+
+The comment lists:
+
+- The authors of the PR's commits, and the people named in `Co-authored-by` trailers of those commits. Merge commits, such as an update from the base branch, are not counted.
+- The people who reviewed the PR or commented on it.
+- The authors and commenters of the issues the PR closes.
+
+Each person is listed once, with their GitHub noreply address (`ID+username@users.noreply.github.com`), so that credit does not depend on a public email address. A commit author without a GitHub account is listed with the name and email of their commits. The PR author, bots and anyone in `co-authored-by-ignore-users` are left out.
+
+The action lists everyone it finds. Whoever merges decides which trailers to keep.
+
+The comment is updated each time the action runs for the PR, and removed when there is nobody to credit. Draft PRs, PRs opened by a bot and release PRs do not get one. To also update it when a review or a comment comes in, add these events to your workflow:
+
+```yml
+on:
+  pull_request_review:
+    types:
+      - submitted
+  issue_comment:
+    types:
+      - created
+```
+
+```yml
+- uses: 10up/action-repo-automator@trunk
+  with:
+    co-authored-by-comment: true
+    co-authored-by-ignore-users: |
+      GITHUB_USERNAME
+  env:
+    GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+A comment on a linked issue does not start a run for the PR, so it is picked up the next time the action runs for the PR. On a pull request from a fork, the `pull_request` and `pull_request_review` events get a read-only `GITHUB_TOKEN`, so the comment cannot be written on those runs, see [Pull requests from forks](#pull-requests-from-forks).
 
 ## Validation comment
 
