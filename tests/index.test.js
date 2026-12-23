@@ -11,6 +11,7 @@ const {
   getInputs,
   getSectionContent,
   getSinceVersionTags,
+  isIgnoredLabelEvent,
   isPullRequestEvent,
 } = require("../src/utils");
 
@@ -214,6 +215,52 @@ describe("since-placeholder input", () => {
   });
 });
 
+describe("changelog-skip-label input", () => {
+  it("defaults to changelog:skip, takes another label name, and false turns it off", () => {
+    setInputs({});
+    assert.equal(getInputs().changelogSkipLabel, "changelog:skip");
+    setInputs({ "changelog-skip-label": "skip changelog" });
+    assert.equal(getInputs().changelogSkipLabel, "skip changelog");
+    setInputs({ "changelog-skip-label": "false" });
+    assert.equal(getInputs().changelogSkipLabel, false);
+  });
+});
+
+describe("isIgnoredLabelEvent", () => {
+  const labelEvent = (name, action = "labeled") => ({ action, label: { name } });
+
+  it("ignores label events for labels other than the changelog skip label", () => {
+    assert.equal(
+      isIgnoredLabelEvent(labelEvent("needs:code-review"), "changelog:skip"),
+      true
+    );
+    assert.equal(
+      isIgnoredLabelEvent(labelEvent("needs:feedback", "unlabeled"), "changelog:skip"),
+      true
+    );
+  });
+
+  it("acts when the changelog skip label is added or removed, whatever its letter case", () => {
+    assert.equal(
+      isIgnoredLabelEvent(labelEvent("Changelog:Skip"), "changelog:skip"),
+      false
+    );
+    assert.equal(
+      isIgnoredLabelEvent(labelEvent("changelog:skip", "unlabeled"), "changelog:skip"),
+      false
+    );
+  });
+
+  it("ignores every label event when the skip label is turned off", () => {
+    assert.equal(isIgnoredLabelEvent(labelEvent("changelog:skip"), false), true);
+  });
+
+  it("does not ignore the other pull request events", () => {
+    assert.equal(isIgnoredLabelEvent({ action: "edited" }, "changelog:skip"), false);
+    assert.equal(isIgnoredLabelEvent({ action: "opened" }, false), false);
+  });
+});
+
 describe("isPullRequestEvent", () => {
   it("accepts pull_request and pull_request_target", () => {
     assert.equal(isPullRequestEvent("pull_request"), true);
@@ -375,6 +422,131 @@ describe("PRValidation", () => {
       comment,
       /\n- Please add some description about the changes made in PR\n/
     );
+  });
+});
+
+describe("PRValidation changelog skip label", () => {
+  const withoutChangelog = [
+    "### Description of the Change",
+    "Bumps a development dependency.",
+    "",
+    "### Changelog Entry",
+    "",
+    "### Credits",
+    "Props @octocat",
+  ].join("\n");
+
+  let calls;
+  let validation;
+
+  function pullRequest(labels = [], body = withoutChangelog) {
+    return {
+      number: 31,
+      body,
+      labels: labels.map((name) => ({ name })),
+      requested_reviewers: [],
+      user: { login: "octocat", type: "User" },
+      base: { ref: "develop" },
+    };
+  }
+
+  beforeEach(() => {
+    process.exitCode = undefined;
+    setInputs({ "comment-template": "{author} thanks!" });
+
+    calls = [];
+    const record =
+      (name, result) =>
+      async (...args) => {
+        calls.push([name, ...args]);
+        return result;
+      };
+
+    validation = new PRValidation("octo-org", "octo-repo");
+    validation.gh = {
+      addLabel: record("addLabel"),
+      removeLabel: record("removeLabel"),
+      requestPRReview: record("requestPRReview"),
+      getPullRequestTemplate: record("getPullRequestTemplate", template),
+      upsertComment: record("upsertComment"),
+      removeComments: record("removeComments"),
+    };
+  });
+
+  const callsTo = (name) => calls.filter(([call]) => call === name);
+  const failedChecks = () => {
+    const [[, , comment] = []] = callsTo("upsertComment");
+    return (comment || "").split("\n").filter((line) => line.startsWith("- "));
+  };
+
+  it("asks for a changelog entry when the PR has none and no skip label", async () => {
+    await validation.run(pullRequest(["type:enhancement"]));
+    assert.equal(process.exitCode, 1);
+    process.exitCode = undefined;
+
+    assert.deepEqual(failedChecks(), ["- Please fill out the changelog information"]);
+  });
+
+  it("passes a PR without a changelog entry when it has the skip label", async () => {
+    await validation.run(pullRequest(["type:dependency", "Changelog:Skip"]));
+
+    assert.equal(process.exitCode, undefined);
+    assert.equal(callsTo("upsertComment").length, 0);
+    assert.deepEqual(callsTo("addLabel"), [["addLabel", 31, "needs:code-review"]]);
+  });
+
+  it("uses the label name set in changelog-skip-label", async () => {
+    process.env["INPUT_CHANGELOG-SKIP-LABEL"] = "no changelog";
+
+    await validation.run(pullRequest(["no changelog"]));
+    assert.equal(process.exitCode, undefined);
+
+    await validation.run(pullRequest(["changelog:skip"]));
+    assert.equal(process.exitCode, 1);
+    process.exitCode = undefined;
+  });
+
+  it("still asks for an entry when the skip label is turned off", async () => {
+    process.env["INPUT_CHANGELOG-SKIP-LABEL"] = "false";
+
+    await validation.run(pullRequest(["changelog:skip"]));
+    assert.equal(process.exitCode, 1);
+    process.exitCode = undefined;
+
+    assert.deepEqual(failedChecks(), ["- Please fill out the changelog information"]);
+  });
+
+  it("keeps running the other checks on a PR with the skip label", async () => {
+    const body = withoutChangelog.replace("Props @octocat", "");
+
+    await validation.run(pullRequest(["changelog:skip"], body));
+    assert.equal(process.exitCode, 1);
+    process.exitCode = undefined;
+
+    assert.deepEqual(failedChecks(), ["- Please fill out the credits information"]);
+  });
+
+  it("does not require a changelog section of the PR template on a PR with the skip label", async () => {
+    setInputs({
+      "comment-template": "{author} thanks!",
+      "validate-description": "false",
+      "validate-changelog": "false",
+      "validate-credits": "false",
+      "validate-pr-template-sections": SECTIONS.join("\n"),
+    });
+    const body = fillTemplate({
+      "What?": "Bumps a development dependency.",
+      "Use of AI Tools": "AI assistance: none.",
+      "Testing Instructions": "Run the tests.",
+    });
+
+    await validation.run(pullRequest(["changelog:skip"], body));
+    assert.equal(process.exitCode, 1);
+    process.exitCode = undefined;
+
+    assert.deepEqual(failedChecks(), [
+      "- Please fill out the **Why?** section of the PR template",
+    ]);
   });
 });
 

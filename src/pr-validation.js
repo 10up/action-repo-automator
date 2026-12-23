@@ -8,6 +8,7 @@ const {
   getInputs,
   getSectionContent,
   getSinceVersionTags,
+  hasLabel,
 } = require("./utils.js");
 
 // Hidden marker to recognise the validation comment on later runs.
@@ -40,6 +41,7 @@ export default class PRValidation {
       prReviewers,
       commentTemplate,
       validateChangelog,
+      changelogSkipLabel,
       validateCredits,
       validateDescription,
       validatePRTemplateSections,
@@ -59,7 +61,15 @@ export default class PRValidation {
 
     let failed = false;
     const errors = [];
-    if (validateChangelog) {
+    // A maintainer can label a PR that should stay out of the changelog.
+    const skipChangelog = hasLabel(labels, changelogSkipLabel);
+    if (skipChangelog) {
+      core.info(
+        `Skipping changelog validation, the PR has the "${changelogSkipLabel}" label`
+      );
+    }
+
+    if (validateChangelog && !skipChangelog) {
       core.info("Running changelog validation");
       const changelog = getChangelog(pullRequest);
       core.debug(`Changelog: ${JSON.stringify(changelog)}`);
@@ -96,6 +106,9 @@ export default class PRValidation {
         pullRequest.base?.ref
       );
       for (const heading of validatePRTemplateSections) {
+        if (skipChangelog && /^changelog\b/i.test(heading)) {
+          continue;
+        }
         const content = getSectionContent(pullRequest, heading, template);
         core.debug(`Section "${heading}": ${content}`);
         if (!content.length) {
