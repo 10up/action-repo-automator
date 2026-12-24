@@ -12,6 +12,10 @@ inputs:
     description: "Whether to assign closing issue with PR assignee when linked PR is merged"
     required: false
     default: true
+  add-milestone:
+    description: "Whether to automatically add a Milestone to a PR"
+    required: false
+    default: true
   fail-label:
     description: "The label to be added to PR if the pull request doesn't pass the validation"
     required: false
